@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<script>
+window.onerror=function(msg,src,line,col,err){window.parent.postMessage({type:'app-error',message:msg,source:src,lineno:line,colno:col,stack:err&&err.stack||''},'*');};
+window.onunhandledrejection=function(e){window.parent.postMessage({type:'app-error',message:'Unhandled promise rejection: '+(e.reason&&e.reason.message||e.reason||'unknown'),stack:e.reason&&e.reason.stack||''},'*');};
+window.addEventListener('error',function(e){var t=e&&e.target;if(t&&t!==window&&t.tagName==='SCRIPT'){var u=t.src||'';window.parent.postMessage({type:'app-error',message:'Failed to load script'+(u?': '+u:' (inline module)'),source:u},'*');}},true);
+(function(){var _f=window.fetch;window.fetch=function(){var a=arguments,u=typeof a[0]==='string'?a[0]:(a[0]&&a[0].url)||'';var p=_f.apply(this,a);p.then(function(r){if(r.status===500){r.clone().text().then(function(b){window.parent.postMessage({type:'fetch-error',url:u,status:500,body:b},'*');}).catch(function(){window.parent.postMessage({type:'fetch-error',url:u,status:500,body:''},'*');});}}).catch(function(e){window.parent.postMessage({type:'fetch-error',url:u,status:0,body:e.message||'fetch failed'},'*');});return p;};})();
+</script>
+<script src="https://builder.puter.com/runtime.js" defer></script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1d4ed8">
+<meta name="description" content="School PASS AI — visitor registration and verification for schools.">
+<title>School PASS AI</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://js.puter.com/v2/"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script>
+tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter','system-ui','sans-serif'] }, colors: { brand: { 50:'#eff6ff',100:'#dbeafe',200:'#bfdbfe',500:'#3b82f6',600:'#2563eb',700:'#1d4ed8',800:'#1e40af',900:'#1e3a8a' } } } } };
+</script>
+<style>
+  html,body{background:#f1f5fb;-webkit-tap-highlight-color:transparent}
+  .field{width:100%;border:1.5px solid #dbe3ef;background:#fff;border-radius:12px;padding:13px 14px 13px 44px;font-size:16px;color:#0f172a;outline:none;transition:border-color .15s}
+  .field:focus{border-color:#2563eb}
+  .field-icon{position:absolute;left:14px;top:50%;transform:translateY(-50%);width:18px;height:18px;color:#64748b;pointer-events:none}
+  .tab-btn.active{color:#1d4ed8}
+  .tab-btn.active .tab-dot{background:#dbeafe}
+  .chip.active{background:#1d4ed8;color:#fff;border-color:#1d4ed8}
+  .hidden-view{display:none}
+  .spin{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+  .safe-bottom{padding-bottom:max(env(safe-area-inset-bottom),8px)}
+</style>
+    <!-- puter-pwa: generated, do not edit -->
+    <link rel="manifest" href="manifest.json">
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon-180.png">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="School">
+    <!-- /puter-pwa -->
+</head>
+<body class="font-sans text-slate-900 antialiased">
+<div class="min-h-screen flex flex-col max-w-xl mx-auto bg-[#f1f5fb]">
+
+  <!-- Header -->
+  <header class="sticky top-0 z-30 bg-brand-700 text-white">
+    <div class="px-5 pt-4 pb-4 flex items-center gap-3">
+      <div class="w-10 h-10 rounded-xl bg-white flex items-center justify-center shrink-0">
+        <i data-lucide="shield-check" class="w-6 h-6 text-brand-700"></i>
+      </div>
+      <div class="min-w-0 flex-1">
+        <h1 class="text-lg font-extrabold tracking-wide leading-tight">SCHOOL PASS AI</h1>
+        <p class="text-[12px] text-brand-100 leading-tight">Visitor Registration &amp; Verification</p>
+      </div>
+      <div id="headerUser" class="hidden items-center gap-1.5 text-[12px] bg-brand-800 rounded-full pl-2 pr-3 py-1">
+        <i data-lucide="user-round-check" class="w-3.5 h-3.5"></i><span id="headerUserName"></span>
+      </div>
+    </div>
+  </header>
+
+  <main class="flex-1 px-4 pt-5 pb-28">
+
+    <!-- REGISTER VIEW -->
+    <section id="view-register" class="view">
+      <div class="mb-4 px-1">
+        <h2 class="text-xl font-bold">Visitor Registration</h2>
+        <p class="text-sm text-slate-500 mt-0.5">Fill in your details. The school office will review your request.</p>
+      </div>
+
+      <form id="regForm" class="bg-white rounded-2xl border border-slate-200 p-4 space-y-4" novalidate>
+        <div>
+          <label for="fullName" class="block text-[13px] font-semibold text-slate-700 mb-1.5">Visitor's full name</label>
+          <div class="relative"><i data-lucide="user" class="field-icon"></i>
+            <input id="fullName" name="fullName" class="field" type="text" autocomplete="name" placeholder="e.g. Amina Bello" maxlength="80" required></div>
+        </div>
+        <div>
+          <label for="phone" class="block text-[13px] font-semibold text-slate-700 mb-1.5">Phone number</label>
+          <div class="relative"><i data-lucide="phone" class="field-icon"></i>
+            <input id="phone" name="phone" class="field" type="tel" inputmode="tel" autocomplete="tel" placeholder="e.g. +234 801 234 5678" maxlength="20" required></div>
+        </div>
+        <div>
+          <label for="regNo" class="block text-[13px] font-semibold text-slate-700 mb-1.5">Registration number</label>
+          <div class="relative"><i data-lucide="hash" class="field-icon"></i>
+            <input id="regNo" name="regNo" class="field uppercase" type="text" autocapitalize="characters" autocomplete="off" placeholder="e.g. VIS-2025-001" maxlength="30" required></div>
+          <p class="text-[12px] text-slate-500 mt-1.5">Keep this number — you'll use it to check your status.</p>
+        </div>
+        <div>
+          <label for="school" class="block text-[13px] font-semibold text-slate-700 mb-1.5">School name</label>
+          <div class="relative"><i data-lucide="school" class="field-icon"></i>
+            <input id="school" name="school" class="field" type="text" placeholder="e.g. Greenfield High School" maxlength="100" required></div>
+        </div>
+
+        <div id="regError" class="hidden text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2.5 flex gap-2"></div>
+
+        <button id="regSubmit" type="submit" class="w-full h-[52px] rounded-xl bg-brand-700 active:bg-brand-800 text-white font-bold tracking-wide flex items-center justify-center gap-2 disabled:opacity-60">
+          <i data-lucide="send" class="w-5 h-5"></i><span>SUBMIT REGISTRATION</span>
+        </button>
+        <p class="text-[12px] text-slate-500 flex items-start gap-1.5"><i data-lucide="lock" class="w-3.5 h-3.5 mt-0.5 shrink-0"></i>Your personal details are visible only to authorized school administrators.</p>
+      </form>
+
+      <!-- Success -->
+      <div id="regSuccess" class="hidden bg-white rounded-2xl border border-slate-200 p-6 text-center">
+        <div class="w-16 h-16 mx-auto rounded-full bg-brand-50 flex items-center justify-center mb-4">
+          <i data-lucide="circle-check-big" class="w-9 h-9 text-brand-700"></i>
+        </div>
+        <h3 class="text-lg font-bold">Registration submitted</h3>
+        <p class="text-sm text-slate-500 mt-1">Your request is now <b class="text-amber-600">Pending</b> review by the school.</p>
+        <div class="mt-5 rounded-xl bg-brand-50 border border-brand-100 py-3">
+          <div class="text-[11px] uppercase tracking-wider text-brand-700 font-semibold">Registration number</div>
+          <div id="successReg" class="text-xl font-extrabold text-brand-900 mt-0.5 break-all"></div>
+        </div>
+        <div class="grid grid-cols-2 gap-3 mt-5">
+          <button id="successCheck" class="h-12 rounded-xl bg-brand-700 text-white font-semibold">Check status</button>
+          <button id="successNew" class="h-12 rounded-xl border border-slate-300 font-semibold text-slate-700">New visitor</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- STATUS VIEW -->
+    <section id="view-status" class="view hidden-view">
+      <div class="mb-4 px-1">
+        <h2 class="text-xl font-bold">Check Registration Status</h2>
+        <p class="text-sm text-slate-500 mt-0.5">Enter the registration number you used when registering.</p>
+      </div>
+      <form id="statusForm" class="bg-white rounded-2xl border border-slate-200 p-4 space-y-3" novalidate>
+        <label for="statusReg" class="block text-[13px] font-semibold text-slate-700">Registration number</label>
+        <div class="relative"><i data-lucide="search" class="field-icon"></i>
+          <input id="statusReg" class="field uppercase" type="text" autocapitalize="characters" autocomplete="off" placeholder="e.g. VIS-2025-001" maxlength="30"></div>
+        <button id="statusBtn" type="submit" class="w-full h-[50px] rounded-xl bg-brand-700 active:bg-brand-800 text-white font-bold flex items-center justify-center gap-2 disabled:opacity-60">
+          <i data-lucide="scan-search" class="w-5 h-5"></i><span>CHECK STATUS</span>
+        </button>
+      </form>
+      <div id="statusResult" class="mt-4"></div>
+    </section>
+
+    <!-- ADMIN VIEW -->
+    <section id="view-admin" class="view hidden-view">
+      <!-- Signed out -->
+      <div id="adminSignedOut" class="hidden bg-white rounded-2xl border border-slate-200 p-6 text-center">
+        <div class="w-16 h-16 mx-auto rounded-full bg-brand-50 flex items-center justify-center mb-4">
+          <i data-lucide="lock-keyhole" class="w-8 h-8 text-brand-700"></i>
+        </div>
+        <h2 class="text-lg font-bold">Administrator Access</h2>
+        <p class="text-sm text-slate-500 mt-1">Sign in with an authorized school administrator account to view and review visitor registrations.</p>
+        <button id="signInBtn" class="mt-5 w-full h-[50px] rounded-xl bg-brand-700 text-white font-bold flex items-center justify-center gap-2">
+          <i data-lucide="log-in" class="w-5 h-5"></i>Sign in as Administrator
+        </button>
+        <p class="text-[12px] text-slate-400 mt-3">Visitors cannot access this area.</p>
+      </div>
+
+      <!-- Not authorized -->
+      <div id="adminDenied" class="hidden bg-white rounded-2xl border border-slate-200 p-6 text-center">
+        <div class="w-16 h-16 mx-auto rounded-full bg-red-50 flex items-center justify-center mb-4">
+          <i data-lucide="shield-x" class="w-8 h-8 text-red-600"></i>
+        </div>
+        <h2 class="text-lg font-bold">Access denied</h2>
+        <p class="text-sm text-slate-500 mt-1">The account <b id="deniedName"></b> is not an authorized school administrator. Ask the main administrator to add your username.</p>
+        <button class="signOutBtn mt-5 w-full h-12 rounded-xl border border-slate-300 font-semibold text-slate-700">Sign out</button>
+      </div>
+
+      <!-- Loading -->
+      <div id="adminLoading" class="hidden py-16 flex flex-col items-center text-slate-500 text-sm gap-3">
+        <i data-lucide="loader-circle" class="w-7 h-7 spin text-brand-600"></i>Loading…
+      </div>
+
+      <!-- Dashboard -->
+      <div id="adminDash" class="hidden">
+        <div class="flex items-center justify-between mb-4 px-1">
+          <div>
+            <h2 class="text-xl font-bold">Admin Dashboard</h2>
+            <p class="text-sm text-slate-500">Review visitor registrations</p>
+          </div>
+          <div class="flex gap-2">
+            <button id="refreshBtn" class="w-10 h-10 rounded-xl bg-white border border-slate-200 flex items-center justify-center" aria-label="Refresh"><i data-lucide="refresh-cw" class="w-[18px] h-[18px] text-slate-600"></i></button>
+            <button class="signOutBtn w-10 h-10 rounded-xl bg-white border border-slate-200 flex items-center justify-center" aria-label="Sign out"><i data-lucide="log-out" class="w-[18px] h-[18px] text-slate-600"></i></button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-3 gap-2.5 mb-4">
+          <div class="bg-white rounded-xl border border-slate-200 p-3"><div class="text-[11px] font-semibold text-amber-600 uppercase tracking-wide">Pending</div><div id="cntPending" class="text-2xl font-extrabold mt-0.5">0</div></div>
+          <div class="bg-white rounded-xl border border-slate-200 p-3"><div class="text-[11px] font-semibold text-emerald-600 uppercase tracking-wide">Approved</div><div id="cntApproved" class="text-2xl font-extrabold mt-0.5">0</div></div>
+          <div class="bg-white rounded-xl border border-slate-200 p-3"><div class="text-[11px] font-semibold text-red-600 uppercase tracking-wide">Rejected</div><div id="cntRejected" class="text-2xl font-extrabold mt-0.5">0</div></div>
+        </div>
+
+        <div class="relative mb-3"><i data-lucide="search" class="field-icon"></i>
+          <input id="adminSearch" class="field" type="search" placeholder="Search name, phone, reg. no, school"></div>
+
+        <div class="flex gap-2 overflow-x-auto pb-1 mb-3 -mx-1 px-1" id="filterChips">
+          <button data-f="Pending" class="chip active shrink-0 h-9 px-4 rounded-full border border-slate-300 bg-white text-sm font-semibold text-slate-700">Pending</button>
+          <button data-f="All" class="chip shrink-0 h-9 px-4 rounded-full border border-slate-300 bg-white text-sm font-semibold text-slate-700">All</button>
+          <button data-f="Approved" class="chip shrink-0 h-9 px-4 rounded-full border border-slate-300 bg-white text-sm font-semibold text-slate-700">Approved</button>
+          <button data-f="Rejected" class="chip shrink-0 h-9 px-4 rounded-full border border-slate-300 bg-white text-sm font-semibold text-slate-700">Rejected</button>
+        </div>
+
+        <div id="regList" class="space-y-3"></div>
+
+        <!-- Admin management (owner only) -->
+        <div id="adminMgmt" class="hidden mt-6 bg-white rounded-2xl border border-slate-200 p-4">
+          <div class="flex items-center gap-2 mb-1"><i data-lucide="users-round" class="w-5 h-5 text-brand-700"></i><h3 class="font-bold">School administrators</h3></div>
+          <p class="text-[13px] text-slate-500 mb-3">Add the Puter usernames of other staff who may review registrations from their own phones.</p>
+          <form id="addAdminForm" class="flex gap-2">
+            <input id="newAdmin" class="field !pl-3.5" placeholder="Puter username" autocomplete="off" autocapitalize="none">
+            <button class="shrink-0 h-[50px] px-4 rounded-xl bg-brand-700 text-white font-semibold">Add</button>
+          </form>
+          <ul id="adminListEl" class="mt-3 divide-y divide-slate-100"></ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Bottom nav -->
+  <nav class="fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 safe-bottom">
+    <div class="max-w-xl mx-auto grid grid-cols-3 pt-1.5">
+      <button data-tab="register" class="tab-btn active flex flex-col items-center gap-0.5 text-slate-500 text-[11px] font-semibold py-1">
+        <span class="tab-dot w-14 h-8 rounded-full flex items-center justify-center"><i data-lucide="clipboard-pen" class="w-5 h-5"></i></span>Register
+      </button>
+      <button data-tab="status" class="tab-btn flex flex-col items-center gap-0.5 text-slate-500 text-[11px] font-semibold py-1">
+        <span class="tab-dot w-14 h-8 rounded-full flex items-center justify-center"><i data-lucide="badge-check" class="w-5 h-5"></i></span>Check Status
+      </button>
+      <button data-tab="admin" class="tab-btn flex flex-col items-center gap-0.5 text-slate-500 text-[11px] font-semibold py-1">
+        <span class="tab-dot w-14 h-8 rounded-full flex items-center justify-center"><i data-lucide="shield-user" class="w-5 h-5"></i></span>Admin
+      </button>
+    </div>
+  </nav>
+
+  <div id="toast" class="hidden fixed left-1/2 -translate-x-1/2 bottom-24 z-40 bg-slate-900 text-white text-sm px-4 py-2.5 rounded-xl max-w-[90%]"></div>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
