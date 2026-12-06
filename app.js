@@ -1,265 +1,272 @@
-import { createIcons, icons } from 'https://cdn.jsdelivr.net/npm/lucide@latest/+esm';
+// School Registration backend: core registration and school administration; no trials or payments.
+const P = 'spass:';
+const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, max);
+const normReg = (v) => String(v ?? '').trim().toUpperCase().replace(/\s+/g, '');
+const REG_RE = /^[A-Z0-9][A-Z0-9\-\/\.]{2,29}$/;
 
-const API = 'https://school-pass-ai-ybleeq.puter.work';
-const $ = (id) => document.getElementById(id);
-const icon = () => createIcons({ icons });
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const fmt = (iso) => iso ? new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+// No subscription prices or plan tiers are configured yet.
+// The owner will set payment details later; this backend never invents an amount.
 
-const STATUS = {
-  Pending:  { cls: 'bg-amber-50 text-amber-700 border-amber-200',   icon: 'clock',        msg: 'Your registration is awaiting review by the school office.' },
-  Approved: { cls: 'bg-emerald-50 text-emerald-700 border-emerald-200', icon: 'circle-check', msg: 'Your visit has been approved. Please show this screen at the school gate.' },
-  Rejected: { cls: 'bg-red-50 text-red-700 border-red-200',         icon: 'circle-x',     msg: 'Your registration was not approved. Please contact the school office.' },
-};
-
-let toastTimer;
-function toast(msg) {
-  const t = $('toast'); t.textContent = msg; t.classList.remove('hidden');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add('hidden'), 2600);
+async function getOwner() {
+  try {
+    const u = me.puter.getUser ? await me.puter.getUser() : await me.puter.auth.getUser();
+    return u || null;
+  } catch (e) {
+    try { return await me.puter.auth.getUser(); } catch (e2) { return null; }
+  }
 }
 
-async function readJson(res) { try { return await res.json(); } catch { return {}; } }
-
-// ---------- Tabs ----------
-let currentTab = 'register';
-function showTab(tab) {
-  currentTab = tab;
-  document.querySelectorAll('.view').forEach(v => v.classList.add('hidden-view'));
-  $('view-' + tab).classList.remove('hidden-view');
-  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
-  window.scrollTo({ top: 0 });
-  if (tab === 'admin') initAdmin();
+async function identify(user) {
+  if (!user || !user.puter) return null;
+  try {
+    const u = await user.puter.getUser();
+    if (!u || !u.uuid) return null;
+    return u;
+  } catch (e) { return null; }
 }
-document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
-// ---------- Registration ----------
-const regForm = $('regForm');
-function regErr(msg) {
-  const e = $('regError');
-  if (!msg) { e.classList.add('hidden'); return; }
-  e.innerHTML = `<i data-lucide="circle-alert" class="w-4 h-4 mt-0.5 shrink-0"></i><span>${esc(msg)}</span>`;
-  e.classList.remove('hidden'); icon();
+async function adminCheck(user) {
+  const u = await identify(user);
+  if (!u) return { error: json({ error: 'Please sign in as a school administrator.' }, 401) };
+  const owner = await getOwner();
+  const isOwner = !!(owner && owner.uuid && owner.uuid === u.uuid);
+  const admins = (await me.puter.kv.get(P + 'admins')) || [];
+  const isAdmin = isOwner || admins.some(a => a.toLowerCase() === String(u.username || '').toLowerCase());
+  return { u, isOwner, isAdmin, admins, ownerName: owner && owner.username };
 }
-regForm.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const data = {
-    fullName: $('fullName').value.trim(),
-    phone: $('phone').value.trim(),
-    regNo: $('regNo').value.trim().toUpperCase(),
-    school: $('school').value.trim(),
+
+
+// ---------- School access: no trials, subscriptions, payments, or expiry ----------
+// Admin access remains available unless the owner removes the admin account.
+const schoolKeyFromName = (name) => clean(name, 100).toLowerCase()
+  .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+const usernameKey = (username) => String(username || '').toLowerCase();
+
+async function getSchoolForAdmin(username) {
+  const slug = await me.puter.kv.get(P + 'admin-school:' + usernameKey(username));
+  if (!slug) return null;
+  return await me.puter.kv.get(P + 'school:' + slug) || null;
+}
+
+function schoolAccessState(school) {
+  return {
+    schoolId: school && school.id,
+    schoolName: school && school.name,
+    access: 'unlimited',
+    canUseAdmin: true,
+    timeLimited: false,
+    trialStartedAt: null,
+    trialEndsAt: null,
+    subscription: null,
+    remainingMs: null,
+    remainingDays: null,
   };
-  if (data.fullName.length < 3) return regErr('Please enter the visitor\'s full name.');
-  if (!/^\+?[0-9 ()\-]{7,20}$/.test(data.phone)) return regErr('Please enter a valid phone number.');
-  if (!/^[A-Z0-9][A-Z0-9\-\/\.]{2,29}$/.test(data.regNo.replace(/\s+/g, ''))) return regErr('Registration number must be 3–30 letters or numbers.');
-  if (data.school.length < 2) return regErr('Please enter the school name.');
-  regErr('');
-  const btn = $('regSubmit'); btn.disabled = true;
-  btn.querySelector('span').textContent = 'SUBMITTING…';
-  try {
-    const res = await fetch(API + '/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
-    const out = await readJson(res);
-    if (!res.ok) throw new Error(out.error || 'Could not submit. Please try again.');
-    $('successReg').textContent = out.regNo;
-    regForm.classList.add('hidden'); $('regSuccess').classList.remove('hidden');
-    window.scrollTo({ top: 0 });
-  } catch (err) {
-    regErr(err.message || 'Network error. Check your connection and try again.');
-  } finally {
-    btn.disabled = false; btn.querySelector('span').textContent = 'SUBMIT REGISTRATION';
+}
+
+async function schoolAccessCheck(c) {
+  if (!c || !c.isAdmin) return { error: json({ error: 'Your account is not authorized to use school administration.' }, 403) };
+  if (c.isOwner) return { ownerBypass: true, access: { access: 'owner', canUseAdmin: true, timeLimited: false } };
+  const school = await getSchoolForAdmin(c.u.username);
+  if (!school) return { error: json({ error: 'Your school administrator account has not been linked to a school yet.', code: 'SCHOOL_LINK_REQUIRED' }, 403) };
+  return { school, access: schoolAccessState(school) };
+}
+
+// ---------- Public routes ----------
+router.post('/register', async ({ request }) => {
+  let body;
+  try { body = await request.json(); } catch (e) { return json({ error: 'Invalid request.' }, 400); }
+  const fullName = clean(body.fullName, 80);
+  const phone = clean(body.phone, 20);
+  const school = clean(body.school, 100);
+  const regNo = normReg(body.regNo);
+  if (fullName.length < 3) return json({ error: 'Please enter your full name.' }, 400);
+  if (!/^\+?[0-9 ()\-]{7,20}$/.test(phone)) return json({ error: 'Please enter a valid phone number.' }, 400);
+  if (!REG_RE.test(regNo)) return json({ error: 'Registration number must be 3–30 letters or numbers (dashes, slashes and dots allowed).' }, 400);
+  if (school.length < 2) return json({ error: 'Please enter the school name.' }, 400);
+
+  const key = P + 'reg:' + regNo;
+  const existing = await me.puter.kv.get(key);
+  if (existing) return json({ error: 'This registration number has already been submitted. Use Check Status to see its progress.' }, 409);
+
+  const record = {
+    regNo, fullName, phone, school,
+    status: 'Pending',
+    submittedAt: new Date().toISOString(),
+    reviewedAt: null, reviewedBy: null
+  };
+  await me.puter.kv.set(key, record);
+  return { ok: true, regNo, status: 'Pending', submittedAt: record.submittedAt };
+});
+
+router.get('/status', async ({ request }) => {
+  const regNo = normReg(new URL(request.url).searchParams.get('reg'));
+  if (!REG_RE.test(regNo)) return json({ error: 'Please enter a valid registration number.' }, 400);
+  const r = await me.puter.kv.get(P + 'reg:' + regNo);
+  if (!r) return json({ error: 'No registration found with that number.' }, 404);
+  // Only non-personal information is returned publicly.
+  return { regNo: r.regNo, status: r.status, submittedAt: r.submittedAt, reviewedAt: r.reviewedAt };
+});
+
+// Payments are handled manually outside the app. No payment or plan endpoints are enabled.
+
+// ---------- School/admin linking (no trial or subscription) ----------
+// Legacy route retained for compatibility with older frontends: it only links
+// the signed-in school admin to a school and never starts a countdown.
+router.post('/admin/trial/start', async ({ request, user }) => {
+  const c = await adminCheck(user);
+  if (c.error) return c.error;
+  if (!c.isAdmin) return json({ error: 'Your account is not authorized.' }, 403);
+  if (c.isOwner) return { ok: true, access: 'owner', canUseAdmin: true, timeLimited: false };
+  const body = await request.json().catch(() => ({}));
+  const schoolName = clean(body.schoolName, 100);
+  const slug = schoolKeyFromName(schoolName);
+  if (schoolName.length < 2 || !slug) return json({ error: 'Enter the full school name.' }, 400);
+  const existingSlug = await me.puter.kv.get(P + 'admin-school:' + usernameKey(c.u.username));
+  if (existingSlug && existingSlug !== slug) return json({ error: 'Your administrator account is already linked to another school. Contact the platform owner.' }, 409);
+  let school = await me.puter.kv.get(P + 'school:' + slug);
+  if (!school) school = { id: slug, name: schoolName, createdAt: new Date().toISOString() };
+  await me.puter.kv.set(P + 'school:' + slug, school);
+  await me.puter.kv.set(P + 'admin-school:' + usernameKey(c.u.username), slug);
+  return { ok: true, ...schoolAccessState(school) };
+});
+
+router.post('/admin/school-admins', async ({ request, user }) => {
+  const c = await adminCheck(user);
+  if (c.error) return c.error;
+  if (!c.isOwner) return json({ error: 'Only the platform owner can link administrators to a school.' }, 403);
+  const body = await request.json().catch(() => ({}));
+  const username = clean(body.username, 60).replace(/^@/, '');
+  const schoolName = clean(body.schoolName, 100);
+  const slug = schoolKeyFromName(schoolName);
+  if (!/^[A-Za-z0-9_\-.]{2,60}$/.test(username)) return json({ error: 'Enter a valid Puter username.' }, 400);
+  if (!slug) return json({ error: 'Enter the school name.' }, 400);
+  const admins = (await me.puter.kv.get(P + 'admins')) || [];
+  if (!admins.some(a => a.toLowerCase() === username.toLowerCase())) return json({ error: 'Add this username as an authorized administrator first.' }, 400);
+  let school = await me.puter.kv.get(P + 'school:' + slug);
+  if (!school) school = { id: slug, name: schoolName, createdAt: new Date().toISOString() };
+  await me.puter.kv.set(P + 'school:' + slug, school);
+  await me.puter.kv.set(P + 'admin-school:' + usernameKey(username), slug);
+  return { ok: true, username, schoolName: school.name, ...schoolAccessState(school) };
+});
+
+// Legacy status endpoint: reports unlimited access and never returns a countdown.
+router.get('/admin/trial', async ({ user }) => {
+  const c = await adminCheck(user);
+  if (c.error) return c.error;
+  if (!c.isAdmin) return json({ error: 'Your account is not authorized.' }, 403);
+  if (c.isOwner) return { access: 'owner', canUseAdmin: true, timeLimited: false, remainingDays: null };
+  const school = await getSchoolForAdmin(c.u.username);
+  if (!school) return json({ error: 'School administrator account is not linked to a school.', code: 'SCHOOL_LINK_REQUIRED' }, 404);
+  return schoolAccessState(school);
+});
+
+// ---------- Admin routes (require puter.workers.exec) ----------
+router.get('/admin/me', async ({ user }) => {
+  const c = await adminCheck(user);
+  if (c.error) return c.error;
+  const school = c.isOwner ? null : await getSchoolForAdmin(c.u.username);
+  return {
+    username: c.u.username, isAdmin: c.isAdmin, isOwner: c.isOwner,
+    access: c.isOwner ? { access: 'owner', canUseAdmin: true, timeLimited: false } : school ? schoolAccessState(school) : { access: 'not_linked', canUseAdmin: true, timeLimited: false }
+  };
+});
+
+router.get('/admin/registrations', async ({ user }) => {
+  const c = await adminCheck(user);
+  if (c.error) return c.error;
+  const access = await schoolAccessCheck(c);
+  if (access.error) return access.error;
+  const items = await me.puter.kv.list(P + 'reg:*', true);
+  let list = (items || []).map(i => i.value).filter(Boolean);
+
+  // School administrators can only view registrations submitted to their school.
+  // The platform owner can view all schools' registrations.
+  if (!c.isOwner) {
+    const school = access.school;
+    const schoolSlug = school && school.id;
+    list = list.filter(r => schoolSlug && schoolKeyFromName(r.school) === schoolSlug);
   }
-});
-$('successNew').addEventListener('click', () => {
-  regForm.reset(); $('regSuccess').classList.add('hidden'); regForm.classList.remove('hidden');
-});
-$('successCheck').addEventListener('click', () => {
-  $('statusReg').value = $('successReg').textContent;
-  showTab('status'); checkStatus();
+
+  list.sort((a, b) => String(b.submittedAt).localeCompare(String(a.submittedAt)));
+  return { registrations: list };
 });
 
-// ---------- Status ----------
-async function checkStatus() {
-  const reg = $('statusReg').value.trim().toUpperCase();
-  const box = $('statusResult');
-  if (!reg) { box.innerHTML = msgCard('Please enter your registration number.', 'circle-alert', 'text-red-700 bg-red-50 border-red-200'); icon(); return; }
-  const btn = $('statusBtn'); btn.disabled = true;
-  box.innerHTML = `<div class="py-10 flex justify-center"><i data-lucide="loader-circle" class="w-7 h-7 spin text-brand-600"></i></div>`; icon();
-  try {
-    const res = await fetch(API + '/status?reg=' + encodeURIComponent(reg));
-    const out = await readJson(res);
-    if (!res.ok) throw new Error(out.error || 'Could not check status.');
-    const s = STATUS[out.status] || STATUS.Pending;
-    box.innerHTML = `
-      <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-        <div class="p-5 text-center border-b border-slate-100">
-          <div class="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">Registration number</div>
-          <div class="text-lg font-extrabold text-brand-900 break-all">${esc(out.regNo)}</div>
-          <div class="inline-flex items-center gap-2 mt-4 px-5 py-2.5 rounded-full border text-base font-bold ${s.cls}">
-            <i data-lucide="${s.icon}" class="w-5 h-5"></i>${esc(out.status)}
-          </div>
-          <p class="text-sm text-slate-600 mt-3">${s.msg}</p>
-        </div>
-        <dl class="grid grid-cols-2 text-sm">
-          <div class="p-4 border-r border-slate-100"><dt class="text-[12px] text-slate-500">Submitted</dt><dd class="font-semibold mt-0.5">${fmt(out.submittedAt)}</dd></div>
-          <div class="p-4"><dt class="text-[12px] text-slate-500">Reviewed</dt><dd class="font-semibold mt-0.5">${fmt(out.reviewedAt)}</dd></div>
-        </dl>
-      </div>`;
-  } catch (err) {
-    box.innerHTML = msgCard(err.message, 'search-x', 'text-slate-700 bg-white border-slate-200');
-  } finally { btn.disabled = false; icon(); }
-}
-function msgCard(text, ic, cls) {
-  return `<div class="rounded-2xl border p-4 flex gap-3 items-start text-sm ${cls}"><i data-lucide="${ic}" class="w-5 h-5 shrink-0"></i><span>${esc(text)}</span></div>`;
-}
-$('statusForm').addEventListener('submit', (e) => { e.preventDefault(); checkStatus(); });
+router.post('/admin/decision', async ({ request, user }) => {
+  const c = await adminCheck(user);
+  if (c.error) return c.error;
+  const access = await schoolAccessCheck(c);
+  if (access.error) return access.error;
+  let body;
+  try { body = await request.json(); } catch (e) { return json({ error: 'Invalid request.' }, 400); }
+  const regNo = normReg(body.regNo);
+  const status = body.status;
+  if (!['Approved', 'Rejected', 'Pending'].includes(status)) return json({ error: 'Invalid status.' }, 400);
+  const key = P + 'reg:' + regNo;
+  const r = await me.puter.kv.get(key);
+  if (!r) return json({ error: 'Registration not found.' }, 404);
 
-// ---------- Admin ----------
-let regs = [], filter = 'Pending', me = null;
-
-function adminState(state) {
-  ['adminSignedOut', 'adminDenied', 'adminLoading', 'adminDash'].forEach(id => $(id).classList.add('hidden'));
-  $(state).classList.remove('hidden');
-}
-async function exec(path, opts = {}) {
-  const res = await puter.workers.exec(API + path, opts);
-  const out = await readJson(res);
-  if (!res.ok) { const e = new Error(out.error || 'Request failed'); e.status = res.status; throw e; }
-  return out;
-}
-function setHeaderUser(name) {
-  const h = $('headerUser');
-  if (name) { $('headerUserName').textContent = name; h.classList.remove('hidden'); h.classList.add('flex'); }
-  else { h.classList.add('hidden'); h.classList.remove('flex'); }
-}
-
-async function initAdmin() {
-  if (!puter.auth.isSignedIn()) { setHeaderUser(null); adminState('adminSignedOut'); return; }
-  adminState('adminLoading');
-  try {
-    me = await exec('/admin/me');
-    setHeaderUser(me.username);
-    if (!me.isAdmin) { $('deniedName').textContent = '@' + me.username; adminState('adminDenied'); return; }
-    adminState('adminDash');
-    $('adminMgmt').classList.toggle('hidden', !me.isOwner);
-    await loadRegs();
-    if (me.isOwner) loadAdmins();
-  } catch (err) {
-    if (err.status === 401) { adminState('adminSignedOut'); return; }
-    adminState('adminSignedOut'); toast(err.message);
+  // Prevent a school administrator from changing another school's record.
+  if (!c.isOwner) {
+    const school = access.school;
+    if (!school || schoolKeyFromName(r.school) !== school.id) {
+      return json({ error: 'You are not allowed to update registrations for another school.' }, 403);
+    }
   }
-}
 
-async function loadRegs() {
-  $('regList').innerHTML = `<div class="py-10 flex justify-center"><i data-lucide="loader-circle" class="w-7 h-7 spin text-brand-600"></i></div>`; icon();
-  try {
-    const out = await exec('/admin/registrations');
-    regs = out.registrations || [];
-    renderRegs();
-  } catch (err) { $('regList').innerHTML = msgCard(err.message, 'circle-alert', 'text-red-700 bg-red-50 border-red-200'); icon(); }
-}
+  r.status = status;
+  r.reviewedAt = status === 'Pending' ? null : new Date().toISOString();
+  r.reviewedBy = status === 'Pending' ? null : c.u.username;
+  await me.puter.kv.set(key, r);
+  return { ok: true, registration: r };
+});
 
-function renderRegs() {
-  $('cntPending').textContent = regs.filter(r => r.status === 'Pending').length;
-  $('cntApproved').textContent = regs.filter(r => r.status === 'Approved').length;
-  $('cntRejected').textContent = regs.filter(r => r.status === 'Rejected').length;
-  const q = $('adminSearch').value.trim().toLowerCase();
-  const list = regs.filter(r => (filter === 'All' || r.status === filter) &&
-    (!q || [r.fullName, r.phone, r.regNo, r.school].some(v => String(v).toLowerCase().includes(q))));
-  if (!list.length) {
-    $('regList').innerHTML = `<div class="bg-white rounded-2xl border border-slate-200 py-12 text-center text-slate-500 text-sm">
-      <i data-lucide="inbox" class="w-8 h-8 mx-auto mb-2 text-slate-400"></i>No ${filter === 'All' ? '' : filter.toLowerCase() + ' '}registrations${q ? ' match your search' : ''}.</div>`;
-    icon(); return;
+router.post('/admin/delete', async ({ request, user }) => {
+  const c = await adminCheck(user);
+  if (c.error) return c.error;
+  const access = await schoolAccessCheck(c);
+  if (access.error) return access.error;
+  const body = await request.json().catch(() => ({}));
+  const regNo = normReg(body.regNo);
+  if (!REG_RE.test(regNo)) return json({ error: 'Please provide a valid registration number.' }, 400);
+
+  const key = P + 'reg:' + regNo;
+  const record = await me.puter.kv.get(key);
+  if (!record) return json({ error: 'Registration not found.' }, 404);
+
+  // Prevent a school administrator from deleting another school's record.
+  if (!c.isOwner) {
+    const school = access.school;
+    if (!school || schoolKeyFromName(record.school) !== school.id) {
+      return json({ error: 'You are not allowed to delete registrations for another school.' }, 403);
+    }
   }
-  $('regList').innerHTML = list.map(r => {
-    const s = STATUS[r.status] || STATUS.Pending;
-    return `
-    <article class="bg-white rounded-2xl border border-slate-200 p-4">
-      <div class="flex items-start gap-3">
-        <div class="w-11 h-11 rounded-full bg-brand-50 text-brand-700 font-bold flex items-center justify-center shrink-0">${esc(initials(r.fullName))}</div>
-        <div class="min-w-0 flex-1">
-          <div class="flex items-start justify-between gap-2">
-            <h3 class="font-bold leading-tight break-words">${esc(r.fullName)}</h3>
-            <span class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-bold ${s.cls}"><i data-lucide="${s.icon}" class="w-3.5 h-3.5"></i>${esc(r.status)}</span>
-          </div>
-          <div class="text-[13px] text-brand-700 font-semibold mt-0.5 break-all">${esc(r.regNo)}</div>
-        </div>
-      </div>
-      <div class="mt-3 space-y-1.5 text-[13px] text-slate-600">
-        <div class="flex items-center gap-2"><i data-lucide="phone" class="w-4 h-4 text-slate-400"></i><a href="tel:${esc(r.phone.replace(/[^0-9+]/g, ''))}" class="text-slate-800 font-medium">${esc(r.phone)}</a></div>
-        <div class="flex items-center gap-2"><i data-lucide="school" class="w-4 h-4 text-slate-400"></i><span class="break-words">${esc(r.school)}</span></div>
-        <div class="flex items-center gap-2"><i data-lucide="calendar-clock" class="w-4 h-4 text-slate-400"></i>Submitted ${fmt(r.submittedAt)}</div>
-        ${r.reviewedBy ? `<div class="flex items-center gap-2"><i data-lucide="user-check" class="w-4 h-4 text-slate-400"></i>${esc(r.status)} by @${esc(r.reviewedBy)} · ${fmt(r.reviewedAt)}</div>` : ''}
-      </div>
-      <div class="grid grid-cols-2 gap-2 mt-4">
-        ${r.status !== 'Approved' ? `<button data-act="Approved" data-reg="${esc(r.regNo)}" class="act h-11 rounded-xl bg-emerald-600 active:bg-emerald-700 text-white font-semibold flex items-center justify-center gap-1.5"><i data-lucide="check" class="w-4 h-4"></i>Approve</button>` : ''}
-        ${r.status !== 'Rejected' ? `<button data-act="Rejected" data-reg="${esc(r.regNo)}" class="act h-11 rounded-xl border border-red-300 text-red-700 active:bg-red-50 font-semibold flex items-center justify-center gap-1.5"><i data-lucide="x" class="w-4 h-4"></i>Reject</button>` : ''}
-        ${r.status !== 'Pending' ? `<button data-act="Pending" data-reg="${esc(r.regNo)}" class="act h-11 rounded-xl border border-slate-300 text-slate-700 font-semibold flex items-center justify-center gap-1.5"><i data-lucide="rotate-ccw" class="w-4 h-4"></i>Reset</button>` : ''}
-      </div>
-    </article>`;
-  }).join('');
-  icon();
-}
-const initials = (n) => String(n).split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
 
-$('regList').addEventListener('click', async (e) => {
-  const b = e.target.closest('.act'); if (!b) return;
-  const status = b.dataset.act, regNo = b.dataset.reg;
-  if (status === 'Rejected' && !confirm(`Reject registration ${regNo}?`)) return;
-  b.disabled = true; b.style.opacity = .6;
-  try {
-    const out = await exec('/admin/decision', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ regNo, status }) });
-    const i = regs.findIndex(r => r.regNo === regNo);
-    if (i > -1) regs[i] = out.registration;
-    renderRegs(); toast(`${regNo} marked ${status}`);
-  } catch (err) { toast(err.message); b.disabled = false; b.style.opacity = 1; }
+  await me.puter.kv.del(key);
+  return { ok: true };
 });
 
-document.querySelectorAll('.chip').forEach(c => c.addEventListener('click', () => {
-  filter = c.dataset.f;
-  document.querySelectorAll('.chip').forEach(x => x.classList.toggle('active', x === c));
-  renderRegs();
-}));
-$('adminSearch').addEventListener('input', renderRegs);
-$('refreshBtn').addEventListener('click', loadRegs);
+// Payment request and subscription activation routes are intentionally disabled.
 
-$('signInBtn').addEventListener('click', async () => {
-  try { await puter.auth.signIn(); } catch (e) { /* cancelled */ }
-  initAdmin();
-});
-document.querySelectorAll('.signOutBtn').forEach(b => b.addEventListener('click', () => {
-  puter.auth.signOut(); me = null; regs = []; setHeaderUser(null); adminState('adminSignedOut');
-}));
-
-// Admin management
-async function loadAdmins() {
-  try {
-    const out = await exec('/admin/admins');
-    renderAdmins(out.owner, out.admins || []);
-  } catch (err) { /* ignore */ }
-}
-function renderAdmins(owner, admins) {
-  const rows = [];
-  if (owner) rows.push(`<li class="py-2.5 flex items-center justify-between text-sm"><span class="font-medium">@${esc(owner)}</span><span class="text-[11px] font-bold text-brand-700 bg-brand-50 px-2 py-0.5 rounded-full">MAIN ADMIN</span></li>`);
-  admins.forEach(a => rows.push(`<li class="py-2.5 flex items-center justify-between text-sm"><span class="font-medium">@${esc(a)}</span><button data-rm="${esc(a)}" class="rmAdmin text-red-600 text-[13px] font-semibold px-2 py-1">Remove</button></li>`));
-  $('adminListEl').innerHTML = rows.join('');
-}
-$('addAdminForm').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const username = $('newAdmin').value.trim(); if (!username) return;
-  try {
-    await exec('/admin/admins', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username }) });
-    $('newAdmin').value = ''; toast('Administrator added'); loadAdmins();
-  } catch (err) { toast(err.message); }
-});
-$('adminListEl').addEventListener('click', async (e) => {
-  const b = e.target.closest('.rmAdmin'); if (!b) return;
-  if (!confirm(`Remove @${b.dataset.rm} as administrator?`)) return;
-  try {
-    await exec('/admin/admins', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: b.dataset.rm, action: 'remove' }) });
-    toast('Administrator removed'); loadAdmins();
-  } catch (err) { toast(err.message); }
+router.get('/admin/admins', async ({ user }) => {
+  const c = await adminCheck(user);
+  if (c.error) return c.error;
+  return { owner: c.ownerName || null, admins: c.admins };
 });
 
-// Init
-icon();
-if (location.hash === '#admin') showTab('admin');
-else if (location.hash === '#status') showTab('status');
+router.post('/admin/admins', async ({ request, user }) => {
+  const c = await adminCheck(user);
+  if (c.error) return c.error;
+  if (!c.isOwner) return json({ error: 'Only the main school administrator can manage administrators.' }, 403);
+  const body = await request.json().catch(() => ({}));
+  const username = clean(body.username, 60).replace(/^@/, '');
+  if (!/^[A-Za-z0-9_\-\.]{2,60}$/.test(username)) return json({ error: 'Enter a valid Puter username.' }, 400);
+  let admins = c.admins.filter(a => a.toLowerCase() !== username.toLowerCase());
+  if (body.action !== 'remove') admins.push(username);
+  await me.puter.kv.set(P + 'admins', admins);
+  return { ok: true, admins };
+});
+
+router.get('/*path', async () => json({ error: 'Not found' }, 404));
+                                                                    
